@@ -124,6 +124,9 @@ Copy-Item -Path (Join-Path $root 'docs\*') -Destination $docsTarget -Recurse -Fo
 Copy-Item -Path (Join-Path $root 'README.md') -Destination $OutputDirectory -Force
 Copy-Item -Path (Join-Path $root 'LICENSE') -Destination $OutputDirectory -Force
 Copy-Item -Path (Join-Path $root 'THIRD-PARTY-NOTICES.md') -Destination $OutputDirectory -Force
+# README 里的贡献与行为准则入口是相对链接，随包一起带上，发行版目录内才不会出现死链。
+Copy-Item -Path (Join-Path $root 'CONTRIBUTING.md') -Destination $OutputDirectory -Force
+Copy-Item -Path (Join-Path $root 'CODE_OF_CONDUCT.md') -Destination $OutputDirectory -Force
 
 $toolsTarget = Join-Path $OutputDirectory 'tools'
 New-Item -ItemType Directory -Path $toolsTarget -Force | Out-Null
