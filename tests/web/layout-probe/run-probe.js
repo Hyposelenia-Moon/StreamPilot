@@ -39,9 +39,45 @@ if (!browser) {
   throw new Error('找不到可用的无头浏览器（Edge / Chrome 均不在默认安装路径）');
 }
 
-const pageHtml = fs.readFileSync(playerHtmlPath, 'utf8')
-  // 探针只关心静态布局，去掉页面自身脚本（无宿主环境下它会不断报错）。
-  .replace(/<script\b[\s\S]*?<\/script>/g, '')
+/**
+ * 去掉页面自带的脚本块（探针只关心静态布局，页面脚本在无宿主环境下会不断报错）。
+ *
+ * 用逐段扫描而不是正则替换：
+ * - 正则 `/<script\b[\s\S]*?<\/script>/` 不匹配大写 `</SCRIPT>`，且单次替换遇到嵌套或畸形片段会残留；
+ * - 用正则"净化" HTML 本身也会触发 CodeQL 的 js/bad-tag-filter 与
+ *   js/incomplete-multi-character-sanitization。
+ * 这里按不区分大小写定位 `<script` 与最近的 `</script>`，把整段丢弃，直到没有更多脚本块。
+ * @param {string} html 原始 HTML。
+ * @returns {string} 去掉所有脚本块后的 HTML。
+ */
+function stripScriptBlocks(html) {
+  const openTag = '<script';
+  const closeTag = '</script>';
+  const lower = html.toLowerCase();
+  let result = '';
+  let cursor = 0;
+
+  while (cursor < html.length) {
+    const start = lower.indexOf(openTag, cursor);
+    if (start < 0) {
+      result += html.slice(cursor);
+      break;
+    }
+
+    result += html.slice(cursor, start);
+    const close = lower.indexOf(closeTag, start + openTag.length);
+    if (close < 0) {
+      // 没有闭合标签：剩余内容都属于这个脚本块，整段丢弃。
+      return result;
+    }
+
+    cursor = close + closeTag.length;
+  }
+
+  return result;
+}
+
+const pageHtml = stripScriptBlocks(fs.readFileSync(playerHtmlPath, 'utf8'))
   .replace('</body>', '<p id="probeOut"></p><script>' + fs.readFileSync(probeScriptPath, 'utf8') + '</script></body>');
 
 fs.mkdirSync(workDir, { recursive: true });

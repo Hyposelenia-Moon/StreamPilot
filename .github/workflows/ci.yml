@@ -1,0 +1,91 @@
+# CI v7：构建 + 全量测试，再跑一遍 CodeQL 做「二次审查」。
+#
+# 设计取舍：
+# - build-test 与 codeql 拆成两个 job：前者是"能不能交付"的硬门槛，
+#   后者只把告警上报到 Security → Code scanning，不阻塞构建（审查结论留给人看）。
+# - 两个 job 都在 windows-latest：本项目是 net10.0-windows + WPF，
+#   换 Linux 需要额外开关且测不到真实目标平台。
+# - 测试直接复用 build/test.ps1，避免 CI 与本地跑两套命令、
+#   出现"本地绿 CI 红"却找不到差异的情况。
+name: CI v7
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一分支连续推送时取消上一轮，避免排队等待旧提交的构建。
+concurrency:
+  group: ci-v7-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: 构建与测试
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: 安装 Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Release 构建（要求 0 警告 0 错误）
+        run: dotnet build StreamPilot.slnx -c Release --nologo
+
+      # 覆盖 C# 单元测试、播放页 JS 回归、静态红线与离线结构分析，与本地一致。
+      - name: 全量测试
+        shell: pwsh
+        run: ./build/test.ps1
+
+  codeql:
+    name: CodeQL 二次审查（${{ matrix.language }}）
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [csharp, javascript-typescript]
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 初始化 CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          # security-and-quality 比默认的 security 更严，能覆盖
+          # js/bad-tag-filter、js/incomplete-multi-character-sanitization 这类质量问题。
+          queries: security-and-quality
+
+      - name: 安装 .NET 10 SDK
+        if: matrix.language == 'csharp'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: 编译 C#（CodeQL 需要真实编译产物）
+        if: matrix.language == 'csharp'
+        run: dotnet build StreamPilot.slnx -c Release --nologo
+
+      - name: 执行 CodeQL 分析
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: '/language:${{ matrix.language }}'
