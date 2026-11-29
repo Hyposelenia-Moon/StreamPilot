@@ -1,12 +1,11 @@
-# CI v7：构建 + 全量测试，再跑一遍 CodeQL 做「二次审查」。
+# CI v7：构建 + 全量测试。
 #
 # 设计取舍：
-# - build-test 与 codeql 拆成两个 job：前者是"能不能交付"的硬门槛，
-#   后者只把告警上报到 Security → Code scanning，不阻塞构建（审查结论留给人看）。
-# - 两个 job 都在 windows-latest：本项目是 net10.0-windows + WPF，
+# - 只保留一个硬门槛 job：能不能交付由它决定。
+# - 代码扫描交给仓库的 CodeQL Default Setup，不在 CI 里重复跑（原因见文件末尾）。
+# - 在 windows-latest 上跑：本项目是 net10.0-windows + WPF，
 #   换 Linux 需要额外开关且测不到真实目标平台。
-# - 测试直接复用 build/test.ps1，避免 CI 与本地跑两套命令、
-#   出现"本地绿 CI 红"却找不到差异的情况。
+# - 测试直接复用 build/test.ps1，避免 CI 与本地两套命令。
 name: CI v7
 
 on:
@@ -31,17 +30,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 安装 .NET 10 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
 
-      - name: 安装 Node 20
-        uses: actions/setup-node@v4
+      - name: 安装 Node 22
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Release 构建（要求 0 警告 0 错误）
         run: dotnet build StreamPilot.slnx -c Release --nologo
@@ -51,41 +50,51 @@ jobs:
         shell: pwsh
         run: ./build/test.ps1
 
-  codeql:
-    name: CodeQL 二次审查（${{ matrix.language }}）
-    runs-on: windows-latest
-    timeout-minutes: 45
-    permissions:
-      actions: read
-      contents: read
-      security-events: write
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [csharp, javascript-typescript]
-    steps:
-      - name: 检出代码
-        uses: actions/checkout@v4
-
-      - name: 初始化 CodeQL
-        uses: github/codeql-action/init@v3
-        with:
-          languages: ${{ matrix.language }}
-          # security-and-quality 比默认的 security 更严，能覆盖
-          # js/bad-tag-filter、js/incomplete-multi-character-sanitization 这类质量问题。
-          queries: security-and-quality
-
-      - name: 安装 .NET 10 SDK
-        if: matrix.language == 'csharp'
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: 编译 C#（CodeQL 需要真实编译产物）
-        if: matrix.language == 'csharp'
-        run: dotnet build StreamPilot.slnx -c Release --nologo
-
-      - name: 执行 CodeQL 分析
-        uses: github/codeql-action/analyze@v3
-        with:
-          category: '/language:${{ matrix.language }}'
+# ───────────────────────────────────────────────────────────────────────────────
+# 关于 CodeQL 二次审查（为什么不在本 workflow 里）
+#
+# 本仓库已启用 GitHub 的 CodeQL Default Setup（Settings → Code security → Code scanning）。
+# 它与 workflow 形式的 Advanced Setup 互斥：两者并存时，advanced 提交的 SARIF 会被拒绝：
+#   Code Scanning could not process the submitted SARIF file:
+#   CodeQL analyses from advanced configurations cannot be processed when the default setup is enabled
+# 这正是 CI v7 第一版把 CodeQL job 放进 CI 后整条流水线失败的原因。
+#
+# 现状：扫描由 Default Setup 在每次 push / PR 时自动执行，结果进 Security → Code scanning，
+# CI 不再重复跑一遍。Default Setup 使用默认查询集，不含 security-and-quality。
+#
+# 如果要改成 CI 内自定义（security-and-quality 查询包、与构建同屏、可按 PR 门禁），
+# 先在 Settings → Code security → Code scanning → Default setup 点 Disable，
+# 再把下面这段取消注释：
+#
+#  codeql:
+#    name: CodeQL 二次审查（${{ matrix.language }}）
+#    runs-on: windows-latest
+#    timeout-minutes: 45
+#    permissions:
+#      actions: read
+#      contents: read
+#      security-events: write
+#    strategy:
+#      fail-fast: false
+#      matrix:
+#        language: [csharp, javascript-typescript]
+#    steps:
+#      - name: 检出代码
+#        uses: actions/checkout@v7
+#      - name: 初始化 CodeQL
+#        uses: github/codeql-action/init@v4
+#        with:
+#          languages: ${{ matrix.language }}
+#          queries: security-and-quality
+#      - name: 安装 .NET 10 SDK
+#        if: matrix.language == 'csharp'
+#        uses: actions/setup-dotnet@v6
+#        with:
+#          dotnet-version: '10.0.x'
+#      - name: 编译 C#（CodeQL 需要真实编译产物）
+#        if: matrix.language == 'csharp'
+#        run: dotnet build StreamPilot.slnx -c Release --nologo
+#      - name: 执行 CodeQL 分析
+#        uses: github/codeql-action/analyze@v4
+#        with:
+#          category: '/language:${{ matrix.language }}'

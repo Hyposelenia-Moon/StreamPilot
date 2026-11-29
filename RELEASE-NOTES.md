@@ -34,9 +34,11 @@
 ### 工程
 
 - **CI v7**：新增 `.github/workflows/ci.yml`，在 Windows 上做 Release 构建 + 全量测试
-  （C# 单元测试、播放页 JS 回归、静态红线、离线结构分析）；并用 CodeQL
-  （C# / JavaScript-TypeScript，`security-and-quality` 查询包）把告警上报到
-  Security → Code scanning 作为二次审查。CodeQL 任务不阻塞构建，审查结论仍由人确认。
+  （C# 单元测试、播放页 JS 回归、静态红线、离线结构分析）。
+  代码扫描沿用仓库已启用的 CodeQL Default Setup，不在 CI 内重复提交 SARIF
+  （两种配置互斥，advanced setup 的上传会被拒绝）；workflow 末尾保留了可直接启用的自定义 CodeQL 模板。
+- **CI 依赖升级**：`actions/checkout` → v7、`actions/setup-dotnet` → v6、
+  `actions/setup-node` → v7（Node 22），消除 Node 20 运行时弃用告警。
 - **README 重构**：正文只保留功能、安装、快速上手、平台支持、配置位置与高频问题；
   播放策略、消息契约、日志判据、验证状态、第三方口径等细节统一收进「文档索引」，
   由 306 行压缩到 124 行。
